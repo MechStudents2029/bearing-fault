@@ -60,7 +60,7 @@ Day 1 subset (0 hp load, ~1797 rpm, 0.007" faults, drive-end accelerometer):
 | `130.mat` | OR007@6_0  | outer-race fault, @6:00 | 12 kHz |
 
 \*The normal baseline is not on the 12 kHz page, and the data itself shows it is sampled at
-48 kHz (its shaft line only lands on 29.9 Hz at that rate). The loader resamples it to
+48 kHz (see [Day 1 observations](#day-1-observations-on-real-data)). The loader resamples it to
 12 kHz (polyphase, anti-aliased) so every class shares one sampling rate.
 
 Drive-end bearing geometry (CWRU "Bearing Information" page): ball diameter
@@ -166,6 +166,26 @@ BPFO 107.30 Hz, BPFI 162.10 Hz, BSF 70.54 Hz, FTF 11.92 Hz.
 k·f_defect for k = 1..3, normalised by total envelope-spectrum energy. That turns
 "is there a line at BPFI?" into a number a classifier can use.
 
+## Day 1 observations on real data
+
+Measured with `scripts/inspect_day1.py` (full table and discussion in
+[docs/day1-observations.md](docs/day1-observations.md)). Shaft 1796–1797 rpm → BPFO 107.30 Hz,
+BPFI 162.10–162.19 Hz.
+
+| file | condition | kurtosis | envelope peak (20–400 Hz) | largest defect band |
+|---|---|---|---|---|
+| 97.mat | normal | 2.79 | 119.64 Hz (4× shaft) | none (all < 0.4 %) |
+| 105.mat | inner race | 5.50 | **161.70 Hz** (BPFI 162.19) | BPFI, 41.5 % |
+| 118.mat | ball | 2.97 | 215.39 Hz (≈ 2×BPFO 214.61, not a ball line) | BPFO, 5.8 % (weak) |
+| 130.mat | outer race | 7.62 | **107.61 Hz** (BPFO 107.30) | BPFO, 66.1 % |
+
+- The envelope spectrum finds the inner- and outer-race faults at their predicted defect
+  frequencies with no per-file tuning.
+- The ball fault is not recognised as a ball fault: its weak envelope peak lands near
+  2×BPFO instead of a ball-spin line — a known hard case in CWRU.
+- The normal baseline file is sampled at 48 kHz (its shaft line only lands on 29.9 Hz at
+  that rate), so it is resampled to 12 kHz before comparing.
+
 ## Package layout
 
 ```
@@ -203,7 +223,8 @@ tests/          pytest, synthetic signals with known answers
 - **Inconsistent sampling rates.** Normal baseline data is 48 kHz while the 12 kHz fault
   data is not; mixing them naively leaks the sampling rate into the label. We resample.
 - **Fixed envelope band.** Day 1 uses a hand-picked 2–5 kHz band; the best band differs by
-  file.
+  file. Ball faults in particular are not clearly diagnosed by this simple pipeline (see
+  below).
 - Constant speed only; no order tracking for variable-speed machines.
 
 ## License
