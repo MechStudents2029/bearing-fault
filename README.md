@@ -26,7 +26,7 @@ condition monitoring on rotating equipment with a cheap accelerometer.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                               # synthetic-signal tests, no data needed
+pytest                               # synthetic-signal + results-consistency tests, no data needed
 python scripts/download_cwru.py      # Day 2 set: 40 public .mat files, ~134 MB, into data/ (gitignored)
 python scripts/inspect_day1.py       # Day 1 feature sanity check on real data
 python scripts/train_classic.py      # Day 2 baselines vs models -> docs/day2-results.{json,md}
@@ -265,6 +265,10 @@ env_ftf 0.012, kurtosis 0.007, env_bsf 0.005, crest factor 0.004, skewness 0.000
 - The forest leans on envelope energy at BPFI and on amplitude (peak, RMS) — amplitude is
   partly a property of the particular seeded bearing, which is one reason it doesn't
   transfer across fault sizes.
+- Window length matters less than the split: at 2048 / 4096 / 8192 samples the random
+  forest scores 69.3 / 76.8 / 73.6 % on the load-and-size split and 93.9 / 97.7 / 96.8 % on
+  the load split. Details, plus per-fault-size feature medians showing why OR014@6 and
+  IR014 get called "ball", in [docs/day2-notes.md](docs/day2-notes.md).
 - Day 2 first ran only the 0.007" files: there even the RMS + kurtosis nearest-centroid
   baseline hit 100 % on held-out loads, because each class was one bearing with its own
   vibration level. That is why the 0.014"/0.021" files were added.
