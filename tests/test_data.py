@@ -61,3 +61,29 @@ def test_day2_catalog_covers_every_class_size_and_load():
                 assert (label, size, load) in combos
     assert all(f.fs == (48_000 if f.label == "normal" else 12_000) for f in DAY2_FILES)
     assert next(f for f in DAY2_FILES if f.file_id == 236).name == "OR021@6_2"
+
+
+# (file id, CWRU name) pairs as listed on engineering.case.edu/bearingdatacenter
+# "12k Drive End Bearing Fault Data" (outer race centred @6:00), checked 2026-11-30.
+CWRU_12K_DE_TABLE = (
+    "105 IR007_0;118 B007_0;130 OR007@6_0;106 IR007_1;119 B007_1;131 OR007@6_1;"
+    "107 IR007_2;120 B007_2;132 OR007@6_2;108 IR007_3;121 B007_3;133 OR007@6_3;"
+    "169 IR014_0;185 B014_0;197 OR014@6_0;170 IR014_1;186 B014_1;198 OR014@6_1;"
+    "171 IR014_2;187 B014_2;199 OR014@6_2;172 IR014_3;188 B014_3;200 OR014@6_3;"
+    "209 IR021_0;222 B021_0;234 OR021@6_0;210 IR021_1;223 B021_1;235 OR021@6_1;"
+    "211 IR021_2;224 B021_2;236 OR021@6_2;212 IR021_3;225 B021_3;237 OR021@6_3"
+)
+
+
+def test_day2_fault_files_match_cwru_table():
+    from bearing_fault.data import DAY2_FILES
+
+    expected = {int(i): n for i, n in (p.split() for p in CWRU_12K_DE_TABLE.split(";"))}
+    got = {f.file_id: f.name for f in DAY2_FILES if f.label != "normal"}
+    assert got == expected
+    for f in DAY2_FILES:
+        if f.label != "normal":
+            assert f.name.endswith(f"_{f.load_hp}")
+            assert f"{round(f.fault_diameter_in * 1000):03d}" in f.name
+    normals = {f.file_id: f.name for f in DAY2_FILES if f.label == "normal"}
+    assert normals == {97: "Normal_0", 98: "Normal_1", 99: "Normal_2", 100: "Normal_3"}
