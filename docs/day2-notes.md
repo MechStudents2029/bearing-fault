@@ -24,3 +24,37 @@ Majority class is 25.8 / 17.0 (load + size) and ~30.4 / 17.6 (load) at every len
 - 4096 and 8192 are close; 4096 gives twice as many windows, so it is the default.
 - The ordering baseline < logistic regression < random forest holds at every length, and
   so does the gap between holding out a load and holding out a fault size.
+
+## Why the 0.014" folds fail
+
+With a fault size held out, the random forest recalls 0 % of 0.014" inner-race and
+outer-race windows (it calls them all "ball"). Median per-window features by class and
+fault size (all loads, window 4096, 2-5 kHz envelope band) show why:
+
+| class | size | windows | rms (g) | peak (g) | kurtosis | env_bpfi | env_bpfo | env_bsf |
+|---|---|---|---|---|---|---|---|---|
+| normal | - | 101 | 0.059 | 0.23 | 2.99 | 0.003 | 0.005 | 0.005 |
+| inner | 0.007 | 117 | 0.296 | 1.48 | 5.42 | 0.299 | 0.032 | 0.002 |
+| inner | 0.014 | 116 | 0.174 | 1.69 | 21.00 | 0.101 | 0.014 | 0.042 |
+| inner | 0.021 | 116 | 0.461 | 2.90 | 7.82 | 0.266 | 0.044 | 0.037 |
+| ball | 0.007 | 116 | 0.144 | 0.52 | 2.89 | 0.028 | 0.034 | 0.018 |
+| ball | 0.014 | 116 | 0.138 | 0.99 | 7.66 | 0.009 | 0.014 | 0.024 |
+| ball | 0.021 | 116 | 0.116 | 0.46 | 3.33 | 0.057 | 0.029 | 0.016 |
+| outer | 0.007 | 116 | 0.587 | 3.01 | 7.73 | 0.036 | 0.471 | 0.038 |
+| outer | 0.014 | 116 | 0.096 | 0.36 | 3.01 | 0.033 | 0.028 | 0.013 |
+| outer | 0.021 | 116 | 0.566 | 5.37 | 20.98 | 0.006 | 0.178 | 0.012 |
+
+- **OR014@6 barely looks like an outer-race fault.** Its RMS (0.096 g) and kurtosis (3.01)
+  are close to a healthy bearing's and its BPFO band holds 2.8 % of envelope energy versus
+  47 % (0.007") and 18 % (0.021"). Its feature vector sits next to the ball class (RMS
+  0.12-0.14 g, BPFO 1.4-3.4 %), so "ball" is the nearest thing the forest has seen.
+- **IR014 has a weaker BPFI signature** (10 % of envelope energy vs 27-30 % for the other
+  two sizes) and a lower RMS, with very high kurtosis (21). The forest's inner-race rule
+  leans on env_bpfi and amplitude learnt from 0.007"/0.021", so IR014 falls on the ball
+  side of it.
+- Amplitude does not grow monotonically with fault size (outer: 0.587 -> 0.096 -> 0.566 g),
+  so RMS/peak are properties of each seeded bearing as much as of the fault type. A model
+  that leans on them, as this one does, will not transfer across bearings.
+
+Takeaway for Day 3: compare the CNN on exactly these held-out-size folds; a fixed 2-5 kHz
+envelope band is one suspect, so a per-record band (spectral kurtosis) is worth testing.
