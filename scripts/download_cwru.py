@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Download the Day 1 CWRU subset (normal + 0.007in IR / ball / OR@6, 0 hp, 12k drive end).
+"""Download CWRU files: --set day1 (0 hp only) or --set day2 (default; 0-3 hp loads).
+
+Both sets are normal + 0.007in IR / ball / OR@6, 12k drive end.
 
 Files are public .mat files from the Case Western Reserve University Bearing Data Center
 (https://engineering.case.edu/bearingdatacenter). No login or API key is required.
 
-Usage: python scripts/download_cwru.py [--out data]
+Usage: python scripts/download_cwru.py [--out data] [--set day1|day2]
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from bearing_fault.data import DAY1_FILES, DEFAULT_DATA_DIR  # noqa: E402
+from bearing_fault.data import DEFAULT_DATA_DIR, FILE_SETS  # noqa: E402
 
 
 def download(url: str, dest: Path) -> None:
@@ -31,9 +33,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=DEFAULT_DATA_DIR)
     ap.add_argument("--force", action="store_true", help="re-download existing files")
+    ap.add_argument("--set", choices=sorted(FILE_SETS), default="day2", help="which file set to fetch")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    for f in DAY1_FILES:
+    for f in FILE_SETS[args.set]:
         dest = args.out / f.filename
         if dest.exists() and not args.force:
             print(f"skip  {f.filename:8s} {f.name:10s} (exists)")

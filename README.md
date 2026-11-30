@@ -27,9 +27,12 @@ condition monitoring on rotating equipment with a cheap accelerometer.
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest                               # synthetic-signal tests, no data needed
-python scripts/download_cwru.py      # ~13 MB of public .mat files into data/ (gitignored)
-python scripts/inspect_day1.py       # feature sanity check on real data
+python scripts/download_cwru.py      # Day 2 set: 40 public .mat files, ~134 MB, into data/ (gitignored)
+python scripts/inspect_day1.py       # Day 1 feature sanity check on real data
+python scripts/train_classic.py      # Day 2 baselines vs models -> docs/day2-results.{json,md}
 ```
+
+`python scripts/download_cwru.py --set day1` fetches only the four Day 1 files (~13 MB).
 
 ```python
 from bearing_fault import features as F
@@ -58,6 +61,12 @@ Day 1 subset (0 hp load, ~1797 rpm, 0.007" faults, drive-end accelerometer):
 | `105.mat` | IR007_0    | inner-race fault | 12 kHz |
 | `118.mat` | B007_0     | ball fault | 12 kHz |
 | `130.mat` | OR007@6_0  | outer-race fault, @6:00 | 12 kHz |
+
+Day 2 set (`DAY2_FILES`, 40 recordings): the normal baseline at all four motor loads
+(0/1/2/3 hp, `97`–`100.mat`) plus inner-race, ball and outer-race (@6:00) faults of all
+three 12k drive-end fault sizes — 0.007", 0.014", 0.021" — at all four loads (36 files).
+Each fault size is a separately seeded bearing, which is what makes a held-out-size test
+meaningful.
 
 \*The normal baseline is not on the 12 kHz page, and the data itself shows it is sampled at
 48 kHz (see [Day 1 observations](#day-1-observations-on-real-data)). The loader resamples it to
@@ -186,27 +195,104 @@ BPFI 162.10–162.19 Hz.
 - The normal baseline file is sampled at 48 kHz (its shaft line only lands on 29.9 Hz at
   that rate), so it is resampled to 12 kHz before comparing.
 
+## Day 2: classic models on DSP features
+
+Full generated tables: [docs/day2-results.md](docs/day2-results.md) (raw numbers:
+[docs/day2-results.json](docs/day2-results.json)); reproduce with
+`python scripts/train_classic.py` (~30 s on a laptop CPU).
+
+**Method.** Every recording is resampled to 12 kHz and cut into non-overlapping windows of
+4096 samples (0.34 s; 2.93 Hz FFT bins so each ±2 Hz defect band holds at least one bin)
+→ 1146 windows. Each window gets the Day 1 feature vector: RMS, peak, crest factor,
+kurtosis, skewness, and normalised envelope-spectrum energy (2–5 kHz band-pass) around
+FTF, BPFO, BPFI and BSF (k = 1..3), using the recording's own shaft speed. Models
+(scikit-learn, CPU):
+
+- **Baselines:** majority class; nearest centroid on standardised RMS + kurtosis.
+- **Logistic regression** (standardised features) and **random forest** (300 trees,
+  `min_samples_leaf=2`), both `class_weight="balanced"` because normal has 4 recordings
+  vs 12 per fault class.
+
+**Split — why not random windows.** Windows cut from one recording are near-copies of each
+other, so a random window split puts the same recording on both sides of the split.
+Every split below keeps each recording entirely in train or entirely in test:
+
+1. **Hold out load *and* fault size (main result, 12 folds).** Test = the inner/ball/outer
+   recordings of one fault size at one load + the normal recording at that load. Train =
+   the other two fault sizes at the other three loads + the other normal recordings. The
+   tested bearings and operating condition are never seen during training.
+2. **Hold out one load (4 folds).** Train on three loads, test on the fourth. The same
+   seeded bearings appear in training at other loads.
+3. **Random-window 75/25 split — optimistic / leaky**, reported only for comparison.
+
+**Results (measured, seed 0; pooled over all held-out folds):**
+
+| model | split 1: acc | split 1: macro-F1 | split 2: acc | split 2: macro-F1 | split 3 (leaky): acc |
+|---|---|---|---|---|---|
+| majority class (baseline) | 25.8 % | 17.0 % | 30.4 % | 17.6 % | 30.3 % |
+| nearest centroid, RMS + kurtosis (baseline) | 44.1 % | 40.5 % | 64.0 % | 62.4 % | 65.2 % |
+| logistic regression | 62.7 % | 63.6 % | 89.4 % | 89.9 % | 89.5 % |
+| **random forest** | **76.8 %** | **78.1 %** | **97.7 %** | **98.1 %** | 97.2 % |
+
+Per-class recall, split 1 (normal / inner / ball / outer): random forest
+100 / 66.8 / 83.0 / 60.3 %; logistic regression 100 / 70.8 / 51.4 / 33.3 %;
+nearest-centroid baseline 100 / 3.4 / 47.1 / 33.3 %.
+
+Random-forest confusion matrix, split 1 (rows = true, columns = predicted):
+
+| true \ pred | normal | inner | ball | outer |
+|---|---|---|---|---|
+| normal | 303 | 0 | 0 | 0 |
+| inner | 0 | 233 | 116 | 0 |
+| ball | 0 | 12 | 289 | 47 |
+| outer | 2 | 0 | 136 | 210 |
+
+Random-forest feature importance (permutation: drop in held-out macro-F1 when shuffled,
+mean over split-1 folds): env_bpfi 0.159, peak 0.098, rms 0.072, env_bpfo 0.041,
+env_ftf 0.012, kurtosis 0.007, env_bsf 0.005, crest factor 0.004, skewness 0.000.
+
+**What the numbers say.**
+
+- Holding out a load barely hurts (97.7 % vs 97.2 % on the leaky split): on CWRU, motor
+  load changes the signal much less than which bearing you are looking at.
+- Holding out a **fault size** is where it breaks. Per fold, the random forest gets 100 %
+  on every 0.007" fold and 78–88 % on the 0.021" folds, but only 42.6–50 % on the 0.014"
+  folds: there it recalls **0 %** of inner-race and outer-race windows (all called "ball")
+  while recalling ball and normal perfectly. Trained on 0.007" + 0.021" bearings, the
+  amplitude and envelope cues for the 0.014" inner/outer faults fall outside what it learnt.
+- Normal is recalled 100 % by every learned model in every split, so fault *detection*
+  (healthy vs faulty) is easy here; fault *identification* across bearings is not.
+- The forest leans on envelope energy at BPFI and on amplitude (peak, RMS) — amplitude is
+  partly a property of the particular seeded bearing, which is one reason it doesn't
+  transfer across fault sizes.
+- Day 2 first ran only the 0.007" files: there even the RMS + kurtosis nearest-centroid
+  baseline hit 100 % on held-out loads, because each class was one bearing with its own
+  vibration level. That is why the 0.014"/0.021" files were added.
+
 ## Package layout
 
 ```
 src/bearing_fault/
   features.py   segmentation, windowing, time stats, FFT, envelope spectrum,
                 defect frequencies, band energies, extract_features()
-  data.py       CWRU file catalog, .mat loader, resampling to a common fs
+  data.py       CWRU file catalog (Day 1 / Day 2 sets), .mat loader, resampling to a common fs
+  dataset.py    windows -> feature matrix with recording/load/fault-size metadata; splits
+  models.py     baselines, logistic regression, random forest, metrics
 scripts/
-  download_cwru.py   fetch the Day 1 subset into data/
+  download_cwru.py   fetch the Day 1 or Day 2 file set into data/
   inspect_day1.py    real-data feature sanity check
-tests/          pytest, synthetic signals with known answers
+  train_classic.py   Day 2 training/evaluation -> docs/day2-results.{json,md}
+tests/          pytest, synthetic signals with known answers (no real data needed)
 ```
 
 ## Roadmap
 
-- **Day 1 (this):** DSP feature library + tests, CWRU download/loader, real-data sanity check, CI.
-- **Day 2:** classic models — logistic regression and random forest on segment-level
-  features (time stats + defect band energies) vs. a majority-class / RMS-threshold
-  baseline. Split by *recording*, not by overlapping segment, to avoid leakage.
-- **Day 3:** small 1D CNN on raw segments; compare with the feature model and check
-  generalisation across motor loads (train 0–2 hp, test 3 hp).
+- **Day 1 (done):** DSP feature library + tests, CWRU download/loader, real-data sanity check, CI.
+- **Day 2 (done):** classic models — logistic regression and random forest on window
+  features vs. majority-class and RMS + kurtosis nearest-centroid baselines, evaluated on
+  held-out loads and held-out fault sizes (see [Day 2](#day-2-classic-models-on-dsp-features)).
+- **Day 3:** small 1D CNN on raw segments; compare with the feature model on the same
+  held-out-load and held-out-fault-size splits.
 - **Day 4:** browser demo on Vercel — pick a signal, see its waveform, FFT, envelope
   spectrum with BPFO/BPFI/BSF markers, and the predicted fault.
 - **Day 5:** polish — spectral kurtosis / kurtogram band selection, more fault sizes and
@@ -219,7 +305,14 @@ tests/          pytest, synthetic signals with known answers
   performance.
 - **Small, easy benchmark.** Few recordings per class, one test rig, and many published
   near-100% results come from overlapping segments of the same recording ending up in
-  train and test. Day 2 will split by recording.
+  train and test. Day 2 splits by recording, load and fault size; even so, only 40
+  recordings (4 normal) back these numbers, so one bad recording moves a fold a lot.
+- **Cross-bearing generalisation is weak.** With a fault size held out, the random forest
+  drops to 76.8 % accuracy, and on the 0.014" folds it labels every inner- and outer-race
+  window "ball". Ball faults are also the class the envelope features describe worst
+  (env_bsf is near-useless; ball windows are recalled at only 28–72 % on 0.021" folds).
+- **Normal class is thin.** One normal recording per load (and Normal_0 is half length),
+  so normal-vs-fault results rest on 4 recordings.
 - **Inconsistent sampling rates.** Normal baseline data is 48 kHz while the 12 kHz fault
   data is not; mixing them naively leaks the sampling rate into the label. We resample.
 - **Fixed envelope band.** Day 1 uses a hand-picked 2–5 kHz band; the best band differs by
