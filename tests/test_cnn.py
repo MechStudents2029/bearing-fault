@@ -67,3 +67,19 @@ def test_predict_returns_string_labels_from_classes():
     fit = fit_cnn(X, y, CNNConfig(**{**TINY.to_dict(), "epochs": 1}), seed=0)
     pred = predict(fit, X)
     assert pred.shape == (8,) and set(pred) <= {"normal", "inner", "ball", "outer"}
+
+
+def test_global_normalisation_keeps_relative_level_and_reuses_training_scale():
+    from bearing_fault.cnn import global_scale, normalise
+
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((4, 256)).astype(np.float32) * np.array([1, 1, 4, 4], dtype=np.float32)[:, None]
+    s = global_scale(x)
+    z = normalise(x, "global", s)
+    assert np.allclose(z.mean(axis=1), 0, atol=1e-5)
+    assert z[2:].std() > 3 * z[:2].std()  # louder windows stay louder
+    X, y = _toy(n_per=4)
+    fit = fit_cnn(X, y, CNNConfig(**{**TINY.to_dict(), "epochs": 1, "normalise": "global"}), seed=0)
+    assert fit.normalise == "global" and np.isclose(fit.scale, global_scale(X))
+    with pytest.raises(ValueError):
+        normalise(x, "nope")

@@ -69,3 +69,27 @@ measured on the augmented training batches in train mode):
 - So more epochs or a lower final loss are not the lever. Fewer epochs might generalise
   differently, but picking the epoch count from held-out accuracy would be tuning on the
   test bearings, so it was not done.
+
+## Ablation: keep vibration level (global instead of per-window normalisation)
+
+`python scripts/train_cnn.py --normalise global --tag day3-ablation-global-norm` — same
+everything, but each window only has its mean removed and is divided by *one* scale, the
+training set's RMS, so loud windows stay loud. Full tables:
+[day3-ablation-global-norm.md](day3-ablation-global-norm.md).
+
+| split | CNN, per-window z-score (default) | CNN, global scale | random forest |
+|---|---|---|---|
+| load + size held out: acc / macro-F1 | 65.1 % / 62.5 % | 67.0 % / 65.5 % | 76.8 % / 78.1 % |
+| load held out: acc / macro-F1 | 99.2 % / 99.4 % | 100.0 % / 100.0 % | 97.7 % / 98.1 % |
+
+- Keeping level helps a little on unseen bearings (about +2 accuracy and +3 macro-F1 points) and
+  makes the 0.007" folds perfect (100 % of fault windows vs 86.0 %), but the CNN still
+  loses to the forest by ~10 accuracy points.
+- It introduces a failure the default never had: **89 fault windows called "normal"**
+  (35 inner, 40 ball, 14 outer) — a quiet unseen bearing looks healthy when level is a
+  cue. Worst fold drops to 27.6 % (3 hp, 0.014") from 42.6 %.
+- Per held-out size (fault windows): 100.0 / 27.0 / 45.1 % (0.007" / 0.014" / 0.021"),
+  vs 86.0 / 45.4 / 33.6 % for the default: better on 0.021", worse on 0.014".
+- The default stays per-window standardisation: a missed fault is the costlier error for
+  condition monitoring, and the +1.9-point accuracy gain is less than one fault
+  recording's worth of windows (29 of the 1348 pooled test windows = 2.2 points).

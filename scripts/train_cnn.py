@@ -140,7 +140,10 @@ def run(data_dir: Path, window: int, seed: int, cfg: CNNConfig, max_folds: int |
             "window_samples": window,
             "test_hop_samples": window,
             "train_hop_samples_cnn": window // 2,
-            "normalisation": "per-window zero mean, unit variance",
+            "normalisation": {
+                "window": "per-window zero mean, unit variance",
+                "global": "per-window mean removed, divided by the training set's RMS",
+            }[cfg.normalise],
             "cnn": cfg.to_dict(),
             "cnn_parameters": n_parameters(BearingCNN(len(LABELS), cfg)),
             "random_forest": "Day 2 settings: 300 trees, min_samples_leaf=2, class_weight=balanced, 9 DSP features",
@@ -211,7 +214,7 @@ def to_markdown(res: dict) -> str:
         f"{res['n_recordings']} CWRU recordings, {res['n_windows']} non-overlapping test windows of "
         f"{c['window_samples']} samples at 12 kHz. CNN: {c['cnn_parameters']} parameters, {k['epochs']} epochs, "
         f"batch {k['batch_size']}, AdamW lr {k['lr']}, trained on 50 %-overlap windows of the training "
-        f"recordings, per-window standardisation. RF: {c['random_forest']}. Seed {c['seed']}, "
+        f"recordings, normalisation: {c['normalisation']}. RF: {c['random_forest']}. Seed {c['seed']}, "
         f"torch {c['torch']}, scikit-learn {c['sklearn']}, CPU.",
     ]
     out += protocol_section(
@@ -231,11 +234,13 @@ def main() -> int:
     ap.add_argument("--window", type=int, default=DEFAULT_WINDOW)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=CNNConfig.epochs)
+    ap.add_argument("--normalise", choices=("window", "global"), default="window",
+                    help="window: per-window z-score (Day 3 default); global: one training-set scale")
     ap.add_argument("--max-folds", type=int, default=None, help="debug: only the first N folds per protocol")
     ap.add_argument("--out", type=Path, default=ROOT / "docs")
     ap.add_argument("--tag", default="day3-results", help="output file stem")
     args = ap.parse_args()
-    cfg = CNNConfig(epochs=args.epochs)
+    cfg = CNNConfig(epochs=args.epochs, normalise=args.normalise)
     res = run(args.data, args.window, args.seed, cfg, args.max_folds)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / f"{args.tag}.json").write_text(json.dumps(res, indent=2) + "\n")

@@ -41,6 +41,10 @@ class CNNConfig:
     dropout: float = 0.3
     shift_augment: bool = True
     threads: int = 4
+    # "window": zero mean / unit variance per window (default, drops absolute level);
+    # "global": subtract each window's mean, divide by ONE scale = the training set's RMS,
+    # so relative vibration level between windows is kept (ablation).
+    normalise: str = "window"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -92,12 +96,29 @@ def set_seed(seed: int) -> None:
     torch.use_deterministic_algorithms(True)
 
 
+def global_scale(X: np.ndarray) -> float:
+    """RMS of the mean-removed training windows (one number for the whole training set)."""
+    X = np.asarray(X, dtype=np.float32)
+    return float(np.sqrt(np.mean((X - X.mean(axis=1, keepdims=True)) ** 2)))
+
+
+def normalise(X: np.ndarray, mode: str, scale: float | None = None) -> np.ndarray:
+    if mode == "window":
+        return standardise(X)
+    if mode == "global":
+        X = np.asarray(X, dtype=np.float32)
+        return (X - X.mean(axis=1, keepdims=True)) / np.float32(scale)
+    raise ValueError(f"unknown normalise mode {mode!r}")
+
+
 @dataclass
 class FitResult:
     model: BearingCNN
     classes: tuple[str, ...]
     loss_curve: list[float]  # mean training loss per epoch
     train_acc_curve: list[float]  # training accuracy per epoch (on augmented batches, train mode)
+    normalise: str = "window"
+    scale: float | None = None  # training-set scale for normalise="global"
 
 
 def fit_cnn(X: np.ndarray, y: np.ndarray, cfg: CNNConfig | None = None, seed: int = 0,
@@ -107,7 +128,8 @@ def fit_cnn(X: np.ndarray, y: np.ndarray, cfg: CNNConfig | None = None, seed: in
     torch.set_num_threads(cfg.threads)
     set_seed(seed)
     gen = torch.Generator().manual_seed(seed)
-    Xt = torch.from_numpy(standardise(X))
+    scale = global_scale(X) if cfg.normalise == "global" else None
+    Xt = torch.from_numpy(normalise(X, cfg.normalise, scale))
     yi = np.array([classes.index(v) for v in y], dtype=np.int64)
     yt = torch.from_numpy(yi)
     counts = np.bincount(yi, minlength=len(classes)).astype(np.float32)
@@ -138,13 +160,14 @@ def fit_cnn(X: np.ndarray, y: np.ndarray, cfg: CNNConfig | None = None, seed: in
             correct += int((out.argmax(1) == yb).sum())
         losses.append(tot / n)
         accs.append(correct / n)
-    return FitResult(model=model, classes=tuple(classes), loss_curve=losses, train_acc_curve=accs)
+    return FitResult(model=model, classes=tuple(classes), loss_curve=losses, train_acc_curve=accs,
+                     normalise=cfg.normalise, scale=scale)
 
 
 @torch.no_grad()
 def predict(fit: FitResult, X: np.ndarray, batch_size: int = 256) -> np.ndarray:
     fit.model.eval()
-    Xt = torch.from_numpy(standardise(X))
+    Xt = torch.from_numpy(normalise(X, fit.normalise, fit.scale))
     out = [fit.model(Xt[i : i + batch_size]).argmax(1).numpy() for i in range(0, len(Xt), batch_size)]
     idx = np.concatenate(out) if out else np.empty(0, dtype=int)
     return np.asarray(fit.classes)[idx]
