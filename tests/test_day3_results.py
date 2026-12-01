@@ -96,3 +96,31 @@ def test_readme_and_notes_quote_the_committed_numbers():
     cm = main["cnn"]["pooled"]["confusion"]
     for lab, row in zip(main["cnn"]["pooled"]["labels"], cm):
         assert f"| {lab} | " + " | ".join(map(str, row)) + " |" in readme
+
+
+def test_seed_sweep_summary_matches_per_seed_runs_and_readme():
+    sweep = json.loads((ROOT / "docs" / "day3-seed-sensitivity.json").read_text())
+    readme = (ROOT / "README.md").read_text().replace("\n", " ")
+    # seed 0 of the sweep is the committed Day 3 run
+    main = RES["protocols"]["leave_load_and_size_out"]
+    for name in MODELS:
+        assert sweep["per_seed"]["0"][name]["confusion"] == main[name]["pooled"]["confusion"]
+    for name in MODELS:
+        for metric in ("accuracy", "macro_f1"):
+            v = np.array([sweep["per_seed"][str(s)][name][metric] for s in sweep["seeds"]])
+            st = sweep["summary"][f"{name}_{metric}"]
+            assert np.isclose(v.mean(), st["mean"]) and np.isclose(v.std(ddof=1), st["std"])
+            assert f"{100 * st['mean']:.1f} ± {100 * st['std']:.1f} %" in readme, (name, metric)
+    for m in sweep["per_seed"].values():
+        cm = np.asarray(m["cnn"]["confusion"])
+        assert np.isclose(np.trace(cm) / cm.sum(), m["cnn"]["accuracy"])
+
+
+def test_ablation_numbers_in_readme():
+    abl = json.loads((ROOT / "docs" / "day3-ablation-global-norm.json").read_text())
+    assert abl["config"]["normalisation"].startswith("per-window mean removed")
+    p = abl["protocols"]["leave_load_and_size_out"]["cnn"]["pooled"]
+    readme = (ROOT / "README.md").read_text()
+    assert f"{100 * p['accuracy']:.1f} % / {100 * p['macro_f1']:.1f} %" in readme
+    cm = np.asarray(p["confusion"])
+    assert f"{int(cm[1:, 0].sum())} unseen-bearing fault windows" in readme.replace("\n", " ").replace("  ", " ")

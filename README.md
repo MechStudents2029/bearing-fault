@@ -352,6 +352,15 @@ CNN confusion matrix, load + size split (rows = true, columns = predicted):
   because the BPFI/BPFO envelope energies hand it that distinction directly.
 - It does better than the forest on the 0.014" folds (the forest's blind spot: inner-race
   recall 37.9 % vs 0 %), but collapses on 0.021" (inner 0.9 %, outer 0 %).
+- **Seed 0 is the CNN's best of five seeds.** Over seeds 0–4 the CNN scores
+  60.6 ± 2.9 % accuracy / 56.9 ± 3.8 % macro-F1 on the load + size split; the forest
+  76.5 ± 0.2 % / 77.9 ± 0.2 % (`scripts/cnn_seed_sweep.py`). Same failure pattern every
+  seed: outer-race recall 0–19 %.
+- Keeping absolute vibration level (one training-set scale instead of per-window
+  z-scoring) gives 67.0 % / 65.5 % — still ~10 points behind the forest — and makes the CNN
+  call 89 unseen-bearing fault windows "normal", which per-window scaling never does.
+- Training accuracy hits ≥ 99 % within 2–3 epochs in every fold, so more training is not
+  the lever. Details for all three in [docs/day3-notes.md](docs/day3-notes.md).
 - Hand-built physics features beat a generic learned front end on 40 recordings. More
   bearings, or feeding the CNN the envelope signal, are the obvious next tests.
 
@@ -410,7 +419,7 @@ tests/          pytest, synthetic signals with known answers (no real data neede
   below).
 - **The CNN is undertrained on bearings, not on windows.** It sees thousands of windows
   but only 8 distinct fault bearings per fold, so it overfits to them (65.1 % on unseen
-  bearings). Its hyper-parameters were fixed, not tuned; a different architecture or
+  bearings with seed 0; 57.0–65.1 % across five seeds). Its hyper-parameters were fixed, not tuned; a different architecture or
   schedule might do better, but tuning against the held-out folds would make the number
   meaningless without a further held-out bearing set.
 - Constant speed only; no order tracking for variable-speed machines.
