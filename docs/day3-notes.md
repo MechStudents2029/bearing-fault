@@ -93,3 +93,26 @@ training set's RMS, so loud windows stay loud. Full tables:
 - The default stays per-window standardisation: a missed fault is the costlier error for
   condition monitoring, and the +1.9-point accuracy gain is less than one fault
   recording's worth of windows (29 of the 1348 pooled test windows = 2.2 points).
+
+## Seed sensitivity: seed 0 was the CNN's best seed
+
+`python scripts/cnn_seed_sweep.py --seeds 0 1 2 3 4` re-runs the main load + size split
+with five seeds (CNN init, batch order and shifts; forest bootstrap). Folds, windows and
+hyper-parameters are unchanged. Raw output:
+[day3-seed-sensitivity.json](day3-seed-sensitivity.json).
+
+| seed | CNN acc | CNN macro-F1 | CNN outer recall | RF acc | RF macro-F1 |
+|---|---|---|---|---|---|
+| 0 | 65.1 % | 62.5 % | 19.3 % | 76.8 % | 78.1 % |
+| 1 | 60.0 % | 56.5 % | 10.6 % | 76.4 % | 77.8 % |
+| 2 | 61.0 % | 58.0 % | 14.1 % | 76.6 % | 78.0 % |
+| 3 | 59.9 % | 55.2 % | 4.6 % | 76.3 % | 77.6 % |
+| 4 | 57.0 % | 52.3 % | 0.0 % | 76.4 % | 77.8 % |
+| mean ± sd | 60.6 ± 2.9 % | 56.9 ± 3.8 % | | 76.5 ± 0.2 % | 77.9 ± 0.2 % |
+
+- The headline CNN number (seed 0, 65.1 %) is the **best of the five**; a fairer summary is
+  60.6 ± 2.9 % accuracy, 16 points below the forest. The forest barely moves (± 0.2).
+- Every seed gives the same failure pattern: normal 100 %, ball 96–99 % recall, outer race
+  0–19 %, and 0.021" fault windows at 33.3–33.9 % (essentially only the ball windows right).
+- 0.007" accuracy is the most seed-dependent number for the CNN (66.8–86.0 %), even though
+  0.007" is the forest's easiest size (99.7–100 %).
