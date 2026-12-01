@@ -117,3 +117,23 @@ def test_hop_controls_window_count(hop):
     x = impulse_train(100.0, 4 * 4096)
     n = window_features(x, FS, SHAFT, length=4096, hop=hop).shape[0]
     assert n == (4 if hop is None else 7)
+
+
+def test_window_table_matches_feature_table_and_splits():
+    from bearing_fault.dataset import build_window_table
+
+    recs = [
+        make_rec(1, "normal", 0.0, 0),
+        make_rec(2, "inner", 0.007, 0),
+        make_rec(3, "inner", 0.014, 1),
+        make_rec(4, "normal", 0.0, 1),
+    ]
+    feat = build_feature_table(recs)
+    win = build_window_table(recs)
+    assert win.X.shape == (len(feat), 4096)
+    assert np.array_equal(win.y, feat.y) and np.array_equal(win.file_id, feat.file_id)
+    assert np.allclose(win.X[1], recs[0].de[4096:8192])
+    for (ka, tra, tea), (kb, trb, teb) in zip(leave_load_and_size_out(win), leave_load_and_size_out(feat)):
+        assert ka == kb and np.array_equal(tra, trb) and np.array_equal(tea, teb)
+    dense = build_window_table(recs, hop=2048)
+    assert len(dense) == 4 * 7  # (16384 - 4096) / 2048 + 1 windows per recording

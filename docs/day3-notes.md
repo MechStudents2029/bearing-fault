@@ -1,0 +1,57 @@
+# Day 3 notes: 1-D CNN vs random forest
+
+Numbers from `python scripts/train_cnn.py` (seed 0, CPU, ~2 min); full tables in
+[day3-results.md](day3-results.md), raw output in [day3-results.json](day3-results.json).
+The CNN configuration (architecture, 30 epochs, lr 1e-3, batch 64) was fixed before the
+full run and **not tuned on the held-out folds** — there is no separate validation
+bearing to tune on, and tuning on the test folds would leak.
+
+## Headline
+
+| split | model | pooled acc | pooled macro-F1 |
+|---|---|---|---|
+| hold out load + fault size (12 folds) | random forest (9 DSP features) | 76.8 % | 78.1 % |
+| hold out load + fault size (12 folds) | 1-D CNN (raw windows) | 65.1 % | 62.5 % |
+| hold out load only (4 folds) | random forest | 97.7 % | 98.1 % |
+| hold out load only (4 folds) | 1-D CNN | 99.2 % | 99.4 % |
+
+**The CNN loses to the random forest on the split that matters** (unseen bearing + unseen
+load) by about 12 accuracy points and 16 macro-F1 points, and wins slightly when the same
+bearings appear in training at other loads.
+
+## Observations
+
+- **It memorises the training bearings.** In every one of the 16 folds the CNN ends
+  training at 99.9–100 % training accuracy with a mean training loss of 0.001–0.011 (30 epochs, 1188–1741
+  training windows per fold). With only 8 fault bearings in each training set, a perfect
+  fit says little about a ninth bearing.
+- **It defaults to "ball".** Pooled over the 12 load+size folds the CNN recalls ball 99.4 %
+  but outer race only 19.3 % and inner race 46.4 %; 237 of the 697 inner/outer windows are
+  called ball and 231 are confused between inner and outer (169 outer→inner, 62
+  inner→outer). The forest's errors are mostly inner/outer→ball as well (252 windows) but
+  it keeps inner and outer apart (0 confusions between them) — the BPFI/BPFO envelope
+  energies encode exactly that distinction, and the CNN has to discover it from 8 bearings.
+- **Per fault size it fails in a different place.** Accuracy on fault windows:
+
+  | held-out size | random forest | CNN |
+  |---|---|---|
+  | 0.007" | 100.0 % | 86.0 % |
+  | 0.014" | 33.3 % | 45.4 % |
+  | 0.021" | 76.7 % | 33.6 % |
+
+  On 0.014" (the forest's blind spot) the CNN recovers 37.9 % of inner-race windows that
+  the forest gets 0 % of; neither model recalls a single 0.014" outer-race window. On
+  0.021" the CNN collapses: inner 0.9 %, outer 0.0 %, ball 100 % recall — every 0.021"
+  fault looks like "ball" to it.
+- **Fold to fold it is not stable.** The two 0.007" folds at 0 hp and 1 hp score 71.3 % and
+  82.8 % while the 2 hp and 3 hp ones score 100 %; outer-race 0.007" recall pooled is
+  57.8 %. The forest scores 100 % on all four 0.007" folds.
+- **Normal is still trivially separated**: 303 / 303 normal windows correct for both models.
+
+## Why standardise per window
+
+Each window is scaled to zero mean and unit variance before the CNN sees it, which throws
+away absolute vibration level. Day 2 found the forest leans on peak and RMS, which are
+largely properties of the individual seeded bearing; removing level forces the CNN to use
+waveform shape (impulse timing and ringing). It did not make the CNN transfer better than
+the forest here.

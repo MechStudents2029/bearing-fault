@@ -30,6 +30,8 @@ pytest                               # synthetic-signal + results-consistency te
 python scripts/download_cwru.py      # Day 2 set: 40 public .mat files, ~134 MB, into data/ (gitignored)
 python scripts/inspect_day1.py       # Day 1 feature sanity check on real data
 python scripts/train_classic.py      # Day 2 baselines vs models -> docs/day2-results.{json,md}
+pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e ".[cnn]"
+python scripts/train_cnn.py          # Day 3 CNN vs random forest -> docs/day3-results.{json,md}
 ```
 
 `python scripts/download_cwru.py --set day1` fetches only the four Day 1 files (~13 MB).
@@ -273,6 +275,86 @@ env_ftf 0.012, kurtosis 0.007, env_bsf 0.005, crest factor 0.004, skewness 0.000
   baseline hit 100 % on held-out loads, because each class was one bearing with its own
   vibration level. That is why the 0.014"/0.021" files were added.
 
+## Day 3: 1-D CNN on raw windows vs the random forest
+
+Full generated tables: [docs/day3-results.md](docs/day3-results.md) (raw numbers incl.
+per-epoch training curves: [docs/day3-results.json](docs/day3-results.json)); notes:
+[docs/day3-notes.md](docs/day3-notes.md). Reproduce with
+`pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e ".[cnn]"`
+then `python scripts/train_cnn.py` (~2 min on an 8-core CPU).
+
+**Architecture** (`src/bearing_fault/cnn.py`, 21,604 parameters). Input: one 4096-sample
+window (0.34 s at 12 kHz), standardised to zero mean / unit variance *per window*.
+
+| layer | output (channels × samples) |
+|---|---|
+| conv k=64, stride 8, 16 ch + BatchNorm + ReLU + maxpool 2 | 16 × 256 |
+| conv k=3, 32 ch + BN + ReLU + maxpool 2 | 32 × 128 |
+| conv k=3, 64 ch + BN + ReLU + maxpool 2 | 64 × 64 |
+| conv k=3, 64 ch + BN + ReLU + maxpool 2 | 64 × 32 |
+| global average pool → dropout 0.3 → linear | 4 logits |
+
+The wide first kernel (64 samples ≈ 5 ms, the length of one impact's ringing) follows
+WDCNN (W. Zhang et al., *Sensors* 17 (2017) 425). Training: class-weighted cross-entropy
+(same balancing as Day 2), AdamW lr 1e-3, batch 64, a **fixed 30 epochs** (no early
+stopping — there is no extra bearing to validate on, and stopping on the test fold would
+leak), random circular shifts as augmentation, seed 0, deterministic CPU kernels. The CNN
+trains on 50 %-overlapping windows of the *training* recordings only and is tested on the
+same non-overlapping windows, in the same folds, as the random forest (which is refit in
+each fold inside the same script and reproduces its Day 2 numbers exactly).
+
+**Convolution and backprop, briefly.** A conv layer computes, for output channel c,
+
+$$y_c[t] = \sum_{c'}\sum_{k=0}^{K-1} w_{c,c'}[k]\,x_{c'}[s\,t + k],$$
+
+a sliding dot product (cross-correlation) of the input with a learned kernel — a bank of
+matched filters. A kernel shaped like a decaying resonance responds strongly wherever an
+impact occurs, whatever its position; ReLU + max-pooling keep "an impact happened around
+here", and later layers combine those into patterns of impacts. Global average pooling
+makes the output shift-invariant, so the window's phase relative to the defect impacts
+doesn't matter. Backprop uses the same operation: with δ_c[t] = ∂L/∂y_c[t],
+
+$$\frac{\partial L}{\partial w_{c,c'}[k]} = \sum_t \delta_c[t]\,x_{c'}[s\,t+k],\qquad
+\frac{\partial L}{\partial x_{c'}[n]} = \sum_c\sum_{t,k:\,s t+k=n} \delta_c[t]\,w_{c,c'}[k],$$
+
+i.e. the weight gradient correlates the input with the upstream error, and the input
+gradient is a (transposed) convolution of the error with the flipped kernel. At the top,
+softmax + cross-entropy gives the simple error p − onehot(y) for the logits.
+
+**Results (measured, seed 0; same folds as Day 2, pooled):**
+
+| model | load + size held out: acc | macro-F1 | load held out: acc | macro-F1 |
+|---|---|---|---|---|
+| random forest, 9 DSP features (Day 2) | 76.8 % | 78.1 % | 97.7 % | 98.1 % |
+| 1-D CNN, raw windows | 65.1 % | 62.5 % | 99.2 % | 99.4 % |
+
+**The CNN loses to the random forest on the main, cross-bearing split** and is only
+slightly better when the test bearings were seen at other loads. Per-class recall on the
+load + size split (normal / inner / ball / outer): CNN 100 / 46.4 / 99.4 / 19.3 %, random
+forest 100 / 66.8 / 83.0 / 60.3 %. Accuracy on fault windows by held-out size
+(0.007" / 0.014" / 0.021"): CNN 86.0 / 45.4 / 33.6 %, random forest 100.0 / 33.3 / 76.7 %.
+
+CNN confusion matrix, load + size split (rows = true, columns = predicted):
+
+| true \ pred | normal | inner | ball | outer |
+|---|---|---|---|---|
+| normal | 303 | 0 | 0 | 0 |
+| inner | 0 | 162 | 125 | 62 |
+| ball | 0 | 0 | 346 | 2 |
+| outer | 0 | 169 | 112 | 67 |
+
+**What the numbers say.**
+
+- The CNN fits every training set almost perfectly (99.9–100 % training accuracy in all 16
+  folds) and then calls most unseen-bearing faults "ball": with 8 fault bearings per
+  training set, it learns those bearings rather than the fault physics.
+- It mixes up inner and outer race (231 windows) — something the forest never does,
+  because the BPFI/BPFO envelope energies hand it that distinction directly.
+- It does better than the forest on the 0.014" folds (the forest's blind spot: inner-race
+  recall 37.9 % vs 0 %), but collapses on 0.021" (inner 0.9 %, outer 0 %).
+- Hand-built physics features beat a generic learned front end on 40 recordings. More
+  bearings, or feeding the CNN the envelope signal, are the obvious next tests.
+
 ## Package layout
 
 ```
@@ -280,12 +362,15 @@ src/bearing_fault/
   features.py   segmentation, windowing, time stats, FFT, envelope spectrum,
                 defect frequencies, band energies, extract_features()
   data.py       CWRU file catalog (Day 1 / Day 2 sets), .mat loader, resampling to a common fs
-  dataset.py    windows -> feature matrix with recording/load/fault-size metadata; splits
+  dataset.py    windows -> feature matrix / raw window table with recording/load/fault-size
+                metadata; leakage-free splits
   models.py     baselines, logistic regression, random forest, metrics
+  cnn.py        Day 3 1-D CNN (PyTorch, optional [cnn] extra): model, training, predict
 scripts/
   download_cwru.py   fetch the Day 1 or Day 2 file set into data/
   inspect_day1.py    real-data feature sanity check
   train_classic.py   Day 2 training/evaluation -> docs/day2-results.{json,md}
+  train_cnn.py       Day 3 CNN vs random forest, same folds -> docs/day3-results.{json,md}
 tests/          pytest, synthetic signals with known answers (no real data needed)
 ```
 
@@ -295,8 +380,9 @@ tests/          pytest, synthetic signals with known answers (no real data neede
 - **Day 2 (done):** classic models — logistic regression and random forest on window
   features vs. majority-class and RMS + kurtosis nearest-centroid baselines, evaluated on
   held-out loads and held-out fault sizes (see [Day 2](#day-2-classic-models-on-dsp-features)).
-- **Day 3:** small 1D CNN on raw segments; compare with the feature model on the same
-  held-out-load and held-out-fault-size splits.
+- **Day 3 (done):** small 1-D CNN on raw windows vs the random forest on the same
+  held-out-load and held-out-fault-size folds — it loses on unseen bearings (see
+  [Day 3](#day-3-1-d-cnn-on-raw-windows-vs-the-random-forest)).
 - **Day 4:** browser demo on Vercel — pick a signal, see its waveform, FFT, envelope
   spectrum with BPFO/BPFI/BSF markers, and the predicted fault.
 - **Day 5:** polish — spectral kurtosis / kurtogram band selection, more fault sizes and
@@ -322,6 +408,11 @@ tests/          pytest, synthetic signals with known answers (no real data neede
 - **Fixed envelope band.** Day 1 uses a hand-picked 2–5 kHz band; the best band differs by
   file. Ball faults in particular are not clearly diagnosed by this simple pipeline (see
   below).
+- **The CNN is undertrained on bearings, not on windows.** It sees thousands of windows
+  but only 8 distinct fault bearings per fold, so it overfits to them (65.1 % on unseen
+  bearings). Its hyper-parameters were fixed, not tuned; a different architecture or
+  schedule might do better, but tuning against the held-out folds would make the number
+  meaningless without a further held-out bearing set.
 - Constant speed only; no order tracking for variable-speed machines.
 
 ## License

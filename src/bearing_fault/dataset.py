@@ -131,3 +131,48 @@ def random_window_split(table: FeatureTable, test_size: float = 0.25, seed: int 
 
     idx = np.arange(len(table))
     return train_test_split(idx, test_size=test_size, random_state=seed, stratify=table.y)
+
+
+@dataclass
+class WindowTable:
+    """Raw signal windows (no features) with the same per-window metadata as FeatureTable.
+
+    The split functions above only read ``y``, ``load_hp`` and ``fault_size``, so they work
+    on a WindowTable unchanged: the CNN sees exactly the same leakage-free folds.
+    """
+
+    X: np.ndarray  # (n_windows, length) raw drive-end samples
+    y: np.ndarray
+    file_id: np.ndarray
+    load_hp: np.ndarray
+    fault_size: np.ndarray
+
+    def __len__(self) -> int:
+        return int(self.y.size)
+
+
+def build_window_table(
+    recordings: list[Recording], length: int = DEFAULT_WINDOW, hop: int | None = None
+) -> WindowTable:
+    """Windows of ``length`` samples every ``hop`` samples (default: non-overlapping).
+
+    With ``hop=None`` the windows are exactly the ones ``build_feature_table`` featurises,
+    in the same order, so CNN and feature-model predictions line up window for window.
+    """
+    Xs, ys, ids, loads, sizes = [], [], [], [], []
+    for r in recordings:
+        frames = F.segment(r.de, length, hop)
+        n = frames.shape[0]
+        Xs.append(np.asarray(frames, dtype=np.float32).reshape(n, length))
+        ys += [r.meta.label] * n
+        ids += [r.meta.file_id] * n
+        loads += [r.meta.load_hp] * n
+        sizes += [r.meta.fault_diameter_in] * n
+    X = np.vstack(Xs) if Xs else np.empty((0, length), dtype=np.float32)
+    return WindowTable(
+        X=X,
+        y=np.asarray(ys),
+        file_id=np.asarray(ids),
+        load_hp=np.asarray(loads, dtype=int),
+        fault_size=np.asarray(sizes, dtype=float),
+    )
