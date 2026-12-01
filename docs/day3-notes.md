@@ -55,3 +55,17 @@ away absolute vibration level. Day 2 found the forest leans on peak and RMS, whi
 largely properties of the individual seeded bearing; removing level forces the CNN to use
 waveform shape (impulse timing and ringing). It did not make the CNN transfer better than
 the forest here.
+
+## Training curves: the fit is over after 2–3 epochs
+
+From `training_curves` in [day3-results.json](day3-results.json) (training accuracy is
+measured on the augmented training batches in train mode):
+
+- Training accuracy reaches ≥ 99 % by **epoch 2 or 3 in all 16 folds**, starting from
+  69–81 % after epoch 1. By epoch 5 it is 99.9–100 % everywhere and the mean training loss
+  is 0.03–0.08; the remaining 25 epochs only push the loss down to 0.001–0.011.
+- How fast it fits says nothing about the held-out bearing: the 0.021" folds reach 99 %
+  in 2 epochs, like the 0.007" folds, yet score 42.6–50.9 % held-out vs 71.3–100 %.
+- So more epochs or a lower final loss are not the lever. Fewer epochs might generalise
+  differently, but picking the epoch count from held-out accuracy would be tuning on the
+  test bearings, so it was not done.
