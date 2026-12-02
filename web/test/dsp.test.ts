@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodeF32, defectFrequencies, envelope, envelopeSpectrum, extractFeatures, fft, fftSpectrum } from "../src/dsp";
+import { decodeF32, defectFrequencies, envelope, envelopeSpectrum, extractFeatures, fft, fftSpectrum, sosfiltfilt } from "../src/dsp";
 
 const fx = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8"));
 const demo = JSON.parse(readFileSync(new URL("../public/demo-data.json", import.meta.url), "utf8"));
@@ -91,5 +91,47 @@ describe("demo data", () => {
         expect(Math.abs(f[k] - w.features[k])).toBeLessThan(1e-4 * Math.abs(w.features[k]) + 1e-9);
       }
     }
+  });
+});
+
+describe("bearing physics and filter sanity", () => {
+  it("defect-frequency multiples match CWRU's published drive-end table", () => {
+    // engineering.case.edu/bearingdatacenter/bearing-information, multiples of shaft speed;
+    // CWRU's "rolling element" multiple is 2 x BSF.
+    const df = defectFrequencies(demo.bearing, 1);
+    // same tolerances as tests/test_features.py (2 x BSF reproduces 4.7135 to 6e-5)
+    expect(Math.abs(df.BPFI - 5.4152)).toBeLessThan(1e-4);
+    expect(Math.abs(df.BPFO - 3.5848)).toBeLessThan(1e-4);
+    expect(Math.abs(df.FTF - 0.39828)).toBeLessThan(5e-5);
+    expect(Math.abs(2 * df.BSF - 4.7135)).toBeLessThan(1e-3);
+    // BPFO + BPFI = n * shaft speed for any geometry
+    expect(df.BPFO + df.BPFI).toBeCloseTo(demo.bearing.n_balls, 12);
+  });
+
+  it("the 2-5 kHz band-pass removes DC and low-frequency tones and passes 3.5 kHz", () => {
+    const fs = demo.fs_hz;
+    const n = 4096;
+    const tone = (f: number) => Float64Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * f * i) / fs));
+    const rmsMid = (y: Float64Array) => Math.sqrt(y.slice(512, -512).reduce((s, v) => s + v * v, 0) / (n - 1024));
+    // a constant offset and a 100 Hz tone are rejected, a 3.5 kHz tone passes at ~unit gain
+    // (filtfilt squares the magnitude response, so in-band gain stays ~1, out-of-band drops fast)
+    const dc = new Float64Array(n).fill(2.5);
+    expect(Math.max(...sosfiltfilt(demo.filter, dc).map(Math.abs))).toBeLessThan(1e-6);
+    expect(rmsMid(sosfiltfilt(demo.filter, tone(100)))).toBeLessThan(1e-6);
+    expect(rmsMid(sosfiltfilt(demo.filter, tone(3500))) / Math.SQRT1_2).toBeCloseTo(1, 2);
+  });
+
+  it("the envelope of an amplitude-modulated 3.5 kHz carrier is its modulation", () => {
+    const fs = demo.fs_hz;
+    const n = 4096;
+    const fm = (30 * fs) / n; // on a bin
+    const am = (i: number) => 1 + 0.5 * Math.cos((2 * Math.PI * fm * i) / fs);
+    const x = Float64Array.from({ length: n }, (_, i) => am(i) * Math.cos((2 * Math.PI * 3500 * i) / fs));
+    const env = envelope(x, demo.filter);
+    for (let i = 600; i < n - 600; i += 97) expect(env[i]).toBeCloseTo(am(i), 2);
+    const { freqs, amp } = envelopeSpectrum(x, fs, demo.filter);
+    let k = 1;
+    for (let i = 1; i < amp.length; i++) if (amp[i]! > amp[k]!) k = i;
+    expect(freqs[k]).toBeCloseTo(fm, 9);
   });
 });
