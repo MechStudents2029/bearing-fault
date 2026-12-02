@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bearing-fault: vibration fault demo (CWRU)</title>
+    <meta name="description" content="Pick a real CWRU bearing vibration window and see its waveform, FFT, Hilbert envelope spectrum with defect-frequency markers, features and the random forest's out-of-fold prediction." />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>bearing-fault <span class="sub">vibration fault demo</span></h1>
+      <p class="lede">
+        Real drive-end accelerometer windows from the
+        <a href="https://engineering.case.edu/bearingdatacenter" target="_blank" rel="noopener">CWRU Bearing Data Center</a>
+        (12 kHz, 4096 samples = 0.34 s). Spectra and features are computed <b>live in your browser</b>;
+        the fault prediction is <b>precomputed</b> in Python by a random forest that never saw this bearing or this motor load.
+        <a href="https://github.com/MechStudents2029/bearing-fault" target="_blank" rel="noopener">Code &amp; method</a>.
+      </p>
+    </header>
+    <main>
+      <section class="picker" id="picker"></section>
+      <section class="result" id="result"></section>
+      <section class="plots">
+        <figure><figcaption>Waveform (drive-end acceleration, g)</figcaption><canvas id="wave"></canvas></figure>
+        <figure><figcaption>FFT amplitude spectrum, 0–6 kHz (shaded: 2–5 kHz envelope band)</figcaption><canvas id="fft"></canvas></figure>
+        <figure>
+          <figcaption>Hilbert envelope spectrum, 0–600 Hz, with defect frequencies (1×, 2×, 3×)</figcaption>
+          <canvas id="env"></canvas>
+          <div class="legend" id="legend"></div>
+        </figure>
+      </section>
+      <section class="features" id="features"></section>
+      <section class="metrics" id="metrics"></section>
+    </main>
+    <footer>
+      Data: CWRU Bearing Data Center (public). Nothing here calls an API; everything is a static file.
+      <span id="build"></span>
+    </footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

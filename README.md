@@ -32,6 +32,7 @@ python scripts/inspect_day1.py       # Day 1 feature sanity check on real data
 python scripts/train_classic.py      # Day 2 baselines vs models -> docs/day2-results.{json,md}
 pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e ".[cnn]"
 python scripts/train_cnn.py          # Day 3 CNN vs random forest -> docs/day3-results.{json,md}
+python scripts/export_demo.py        # Day 4 demo data -> web/public/demo-data.json
 ```
 
 `python scripts/download_cwru.py --set day1` fetches only the four Day 1 files (~13 MB).
@@ -364,6 +365,43 @@ CNN confusion matrix, load + size split (rows = true, columns = predicted):
 - Hand-built physics features beat a generic learned front end on 40 recordings. More
   bearings, or feeding the CNN the envelope signal, are the obvious next tests.
 
+## Day 4: browser demo
+
+**Live: <https://bearing-fault.vercel.app>** — pick a condition (normal / inner race / ball /
+outer race), fault size and motor load, and see one real CWRU window's waveform, FFT,
+Hilbert envelope spectrum with BPFO/BPFI/BSF/FTF markers (1×–3×), the nine features, and
+the random forest's prediction next to the true label.
+
+What is live and what is precomputed:
+
+- **Live in the browser** (`web/src/dsp.ts`, no dependencies): radix-2 FFT, Hann-tapered
+  amplitude spectrum, the 4th-order Butterworth band-pass applied forwards and backwards
+  exactly like `scipy.signal.sosfiltfilt` (same odd padding and initial state), the Hilbert
+  envelope, defect frequencies, and all nine features. The page prints them beside the
+  Python values; `web/test/dsp.test.ts` checks the TypeScript against the Python pipeline on
+  a real window and on every window the demo ships.
+- **Precomputed in Python** (`scripts/export_demo.py`): the prediction. Each window carries
+  the class probabilities from the Day 2 forest (seed 0) of the leave-load-and-size-out
+  fold that held its recording out, so the model has never seen that bearing or that load.
+  Normal recordings sit in three such folds and show all three. The script refuses to write
+  anything unless its refit reproduces the committed Day 2 confusion matrix exactly.
+- **Metrics** on the page are copied from `docs/day2-results.json`
+  (`tests/test_demo_data.py` checks they are identical).
+
+The demo ships 20 recordings (all 10 condition/size combinations at 0 hp and 2 hp), two
+4096-sample windows each, as float32 (~0.9 MB of JSON): the first window, plus the first
+misclassified window if the recording has one, else its middle window. Each recording also
+shows how many of *all* its windows the out-of-fold forest got right, so the two picks
+can't flatter it — e.g. IR014 and OR014@6 at 0 hp and 2 hp score 0/29 (called "ball"), and
+B021 at 2 hp 8/29.
+
+Regenerate and run locally:
+
+```bash
+python scripts/export_demo.py        # needs data/ (download_cwru.py); writes web/public/demo-data.json
+cd web && npm ci && npm test && npm run dev
+```
+
 ## Package layout
 
 ```
@@ -380,6 +418,9 @@ scripts/
   inspect_day1.py    real-data feature sanity check
   train_classic.py   Day 2 training/evaluation -> docs/day2-results.{json,md}
   train_cnn.py       Day 3 CNN vs random forest, same folds -> docs/day3-results.{json,md}
+  export_demo.py     Day 4 demo data: real windows + out-of-fold forest predictions -> web/public/
+web/            Day 4 browser demo (Vite + TypeScript): src/dsp.ts DSP port, src/main.ts page,
+                test/ vitest checks against the Python pipeline; deployed on Vercel
 tests/          pytest, synthetic signals with known answers (no real data needed)
 ```
 
@@ -392,8 +433,9 @@ tests/          pytest, synthetic signals with known answers (no real data neede
 - **Day 3 (done):** small 1-D CNN on raw windows vs the random forest on the same
   held-out-load and held-out-fault-size folds — it loses on unseen bearings (see
   [Day 3](#day-3-1-d-cnn-on-raw-windows-vs-the-random-forest)).
-- **Day 4:** browser demo on Vercel — pick a signal, see its waveform, FFT, envelope
-  spectrum with BPFO/BPFI/BSF markers, and the predicted fault.
+- **Day 4 (done):** [browser demo](https://bearing-fault.vercel.app) on Vercel — pick a
+  real signal, see its waveform, FFT, envelope spectrum with BPFO/BPFI/BSF markers, the
+  features, and the out-of-fold prediction (see [Day 4](#day-4-browser-demo)).
 - **Day 5:** polish — spectral kurtosis / kurtogram band selection, more fault sizes and
   loads, docs, results write-up.
 
