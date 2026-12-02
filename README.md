@@ -402,6 +402,10 @@ shows how many of *all* its windows the out-of-fold forest got right, so the two
 can't flatter it — e.g. IR014 and OR014@6 at 0 hp and 2 hp score 0/29 (called "ball"), and
 B021 at 2 hp 8/29.
 
+How to read each panel, and why the 0.014" bearings fail (the envelope still peaks on BPFI
+for IR014, but there is no BPFO line at all for OR014@6):
+[docs/day4-demo.md](docs/day4-demo.md).
+
 Regenerate and run locally:
 
 ```bash
