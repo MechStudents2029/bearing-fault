@@ -1,10 +1,17 @@
 # bearing-fault
 
 [![CI](https://github.com/MechStudents2029/bearing-fault/actions/workflows/ci.yml/badge.svg)](https://github.com/MechStudents2029/bearing-fault/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/demo-bearing--fault.vercel.app-orange)](https://bearing-fault.vercel.app)
 
 Detect and classify rolling-element bearing faults from vibration signals, using classical
 signal processing (FFT, Hilbert envelope spectrum, kurtosis, bearing defect frequencies)
 as the foundation for machine-learning classifiers.
+
+**[Live demo](https://bearing-fault.vercel.app)**: pick a real CWRU vibration window and see its
+waveform, FFT, envelope spectrum with bearing defect-frequency markers, features, and the
+random forest's prediction for a bearing it never trained on ([Day 4](#day-4-browser-demo)).
+
+[![Demo: inner-race fault IR007_0 at 0 hp, envelope spectrum peaking at BPFI = 162.2 Hz](docs/screenshots/demo-ir007.png)](https://bearing-fault.vercel.app/?rec=105&w=0)
 
 ## The problem
 
